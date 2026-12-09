@@ -346,6 +346,7 @@ gamma = 0.327_dp !=1.85/(4*sqrt(2))
 !Update vessel radii based on predicted pressures and then update resistance through tree
         call calc_press_area(grav_vect,KOUNT,depvar_at_node,prq_solution,&
            mesh_dof,vessel_type,elasticity_parameters,mechanics_parameters)
+        call remodel_tree_radii(remodeling_grade,selected_side,KOUNT)
         call calculate_resistance(viscosity,KOUNT)
 
 !Put the ladder stuff here --> See solve11.f
@@ -1921,6 +1922,54 @@ end subroutine map_solution_to_mesh
       num_units_protected,' ladder units from remodelling'
     deallocate(queue)
   end subroutine build_remodel_protection
+
+!*remodel_tree_radii:* Applies the ladder remodelling rule (micro_remodel_radius)
+! to the tree vessels as well. A tree artery (or vein, on the venous side) whose
+! unstrained diameter falls in a remodelling band is stiffened and narrowed like
+! a ladder vessel of the same size: its distension above the unstrained radius
+! is reduced, and below 300 um diameter its lumen is narrowed. Arteries at or
+! downstream of an element in occlusion_list are not remodelled. Called after
+! calc_press_area, which has just set the strained radii from the unstrained
+! ones, so the rule is applied once per iteration.
+  subroutine remodel_tree_radii(remodeling_grade,selected_side,KOUNT)
+    real(dp),intent(in) :: remodeling_grade
+    character(len=*),intent(in) :: selected_side
+    integer,intent(in) :: KOUNT
+    integer :: ne,group,num_remodelled
+    real(dp) :: radius_in,radius_out
+    character(len=8) :: vessel_side
+
+    if(remodeling_grade.le.0.0_dp)return
+    if(trim(selected_side).eq.'none')return
+    num_remodelled=0
+    do ne=1,num_elems
+      group=nint(elem_field(ne_group,ne))
+      if(group.eq.0)then
+        vessel_side='arterial'
+        if(allocated(remodel_protected))then
+          if(remodel_protected(ne))cycle
+        endif
+      elseif(group.eq.2)then
+        vessel_side='venous'
+      else
+        cycle
+      endif
+      ! Tree radii are in mm; micro_remodel_radius takes radii in m.
+      radius_in=elem_field(ne_radius_in,ne)*1.0e-3_dp
+      radius_out=elem_field(ne_radius_out,ne)*1.0e-3_dp
+      call micro_remodel_radius(elem_field(ne_radius_in0,ne)*1.0e-3_dp,radius_in,remodeling_grade, &
+        trim(selected_side),trim(vessel_side))
+      call micro_remodel_radius(elem_field(ne_radius_out0,ne)*1.0e-3_dp,radius_out,remodeling_grade, &
+        trim(selected_side),trim(vessel_side))
+      if(radius_in.eq.elem_field(ne_radius_in,ne)*1.0e-3_dp.and. &
+         radius_out.eq.elem_field(ne_radius_out,ne)*1.0e-3_dp)cycle
+      num_remodelled=num_remodelled+1
+      elem_field(ne_radius_in,ne)=radius_in*1.0e3_dp
+      elem_field(ne_radius_out,ne)=radius_out*1.0e3_dp
+    enddo
+    if(KOUNT.eq.1)print *,'Tree remodelling: ',num_remodelled, &
+      ' tree vessels inside the remodelling diameter bands'
+  end subroutine remodel_tree_radii
 
 !*unit_grade:* Remodelling grade for the ladder unit fed by arterial element ne0.
   real(dp) function unit_grade(ne0,grade)
