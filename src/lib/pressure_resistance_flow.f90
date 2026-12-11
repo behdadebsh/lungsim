@@ -30,6 +30,11 @@ module pressure_resistance_flow
   logical,allocatable :: ctrl_prescribed(:)
   real(dp),allocatable :: ctrl_target(:),ctrl_logscale(:),ctrl_mult(:),resist_base(:)
   integer :: num_ctrl = 0
+  ! Independent flow control: every prescribed element is controlled by its own
+  ! multiplier and nothing else is controlled, so unprescribed vessels keep
+  ! their own resistance and set the pressure at shared junctions (as a
+  ! narrowing confined to the prescribed vessels would).
+  logical :: perfusion_flow_independent = .FALSE.
   ! Perfusion territory of each controlled element (all elements whose flow
   ! passes entirely through it): ctrl_list(i) is the i-th controlled element and
   ! its territory is terr_list(terr_ptr(i-1)+1:terr_ptr(i)).
@@ -37,7 +42,7 @@ module pressure_resistance_flow
   ! Step boost of an independently controlled element, adapted from the error
   ! reduction it actually achieved, and its previous flow error.
   real(dp),allocatable :: ctrl_boost(:),ctrl_prev_err(:)
-  real(dp),parameter :: ctrl_flow_tol = 1.0e-5_dp
+  real(dp) :: ctrl_flow_tol = 1.0e-5_dp
   ! Under-relaxation of the multiplier step when capillary (ladder) resistances
   ! are recomputed from the solution in the same iteration.
   real(dp),parameter :: ctrl_relax_ladder = 0.5_dp
@@ -52,7 +57,8 @@ module pressure_resistance_flow
   !Interfaces
   private
   public evaluate_prq,calculate_ppl,occlusion_list,compliance_list
-  public set_perfusion_flows,clear_perfusion_flows
+  public set_perfusion_flows,clear_perfusion_flows,set_perfusion_flow_independent
+  public set_perfusion_flow_tolerance
 contains
 !###################################################################################
 !
@@ -411,7 +417,7 @@ gamma = 0.327_dp !=1.85/(4*sqrt(2))
 !need to write solution to element/nodal fields for export
     call map_solution_to_mesh(prq_solution,depvar_at_elem,depvar_at_node,mesh_dof)
     if(flow_control)then
-      ! call report_flow_control()
+      if(perfusion_flow_independent)call report_flow_control()
       call free_flow_control()
     endif
     !NEED TO UPDATE TERMINAL SOLUTION HERE. LOOP THO' UNITS AND TAKE FLOW AND PRESSURE AT TERMINALS
@@ -613,6 +619,31 @@ gamma = 0.327_dp !=1.85/(4*sqrt(2))
     call elements_to_local(element_ids,perfusion_flow_elements,'set_perfusion_flows')
     perfusion_flow_values=flow_values
   end subroutine set_perfusion_flows
+
+!###################################################################################
+!*set_perfusion_flow_independent:* Non-zero: control every prescribed element on
+! its own and leave implied flows uncontrolled (no junction groups); the
+! prescriptions must then leave at least one child of every junction whose flow
+! is known uncontrolled. The multipliers are reported after the solve. Zero
+! restores the default (junction groups with geometric-mean normalisation).
+  subroutine set_perfusion_flow_independent(independent)
+    integer,intent(in) :: independent
+
+    perfusion_flow_independent=(independent.ne.0)
+  end subroutine set_perfusion_flow_independent
+
+!###################################################################################
+!*set_perfusion_flow_tolerance:* Largest relative mismatch of a prescribed flow
+! accepted as converged (default 1e-5).
+  subroutine set_perfusion_flow_tolerance(tolerance)
+    real(dp),intent(in) :: tolerance
+
+    if(tolerance.le.0.0_dp)then
+      print *, 'ERROR: the prescribed-flow tolerance must be positive'
+      call exit(1)
+    endif
+    ctrl_flow_tol=tolerance
+  end subroutine set_perfusion_flow_tolerance
 
 !###################################################################################
   subroutine clear_perfusion_flows()
@@ -837,6 +868,7 @@ gamma = 0.327_dp !=1.85/(4*sqrt(2))
         endif
       enddo
       if(.not.all_known.or.n_trunk.eq.0.or.n_child.eq.0)cycle
+      if(perfusion_flow_independent)cycle
       scale=max(abs(trunk_sum),abs(child_sum),1.0e-30_dp)
       if(abs(trunk_sum-child_sum).gt.1.0e-6_dp*scale)then
         print *, 'ERROR: prescribed perfusion flows violate conservation at node',np

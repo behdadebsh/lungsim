@@ -20,6 +20,24 @@ contains
     call set_perfusion_flows(element_ids,flow_values)
   end subroutine set_perfusion_flows_c
 
+  subroutine set_perfusion_flow_independent_c(independent) bind(C,name="set_perfusion_flow_independent_c")
+    use iso_c_binding,only: c_int
+    use pressure_resistance_flow,only: set_perfusion_flow_independent
+    implicit none
+    integer(c_int),intent(in) :: independent
+
+    call set_perfusion_flow_independent(int(independent))
+  end subroutine set_perfusion_flow_independent_c
+
+  subroutine set_perfusion_flow_tolerance_c(tolerance) bind(C,name="set_perfusion_flow_tolerance_c")
+    use arrays,only: dp
+    use pressure_resistance_flow,only: set_perfusion_flow_tolerance
+    implicit none
+    real(dp),intent(in) :: tolerance
+
+    call set_perfusion_flow_tolerance(tolerance)
+  end subroutine set_perfusion_flow_tolerance_c
+
   subroutine clear_perfusion_flows_c() bind(C,name="clear_perfusion_flows_c")
     use pressure_resistance_flow,only: clear_perfusion_flows
     implicit none
